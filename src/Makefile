@@ -259,7 +259,7 @@ endif
 # =====================================================================
 SRCS = kthread.c kalloc.c bseq.c roptions.c sequence_until.c rutils.c \
        rsig.c revent.c rsketch.c rindex.c lchain.c rseed.c rmap.c \
-       dtw.c hit.c rextdata.c rplugin.c main.c
+       dtw.c hit.c rextdata.c rplugin.c rcrane.c main.c
 
 OBJS = $(SRCS:.c=.o)
 
@@ -440,9 +440,10 @@ lchain.o: kalloc.h rutils.h rseed.h rsketch.h chain.h krmq.h
 hit.o: chain.h kalloc.h khash.h rmap.h
 rsig.o: rsig.h rh_kvec.h
 rseed.o: rsketch.h kalloc.h rutils.h rindex.h
-rmap.o: rmap.h rindex.h rsig.h kthread.h rh_kvec.h rutils.h rsketch.h revent.h sequence_until.h dtw.h chain.h khash.h rplugin.h
+rmap.o: rmap.h rindex.h rsig.h kthread.h rh_kvec.h rutils.h rsketch.h revent.h sequence_until.h dtw.h chain.h khash.h rplugin.h rcrane.h
 revent.o: roptions.h kalloc.h
 rindex.o: rindex.h roptions.h rutils.h rsketch.h rsig.h bseq.h khash.h rh_kvec.h kthread.h revent.h
-main.o: rawhash.h ketopt.h rutils.h rplugin.h
+main.o: rawhash.h ketopt.h rutils.h rplugin.h rcrane.h
 dtw.o: dtw.h rutils.h
 rplugin.o: rplugin.h
+rcrane.o: rcrane.h
