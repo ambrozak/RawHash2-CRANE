@@ -41,6 +41,9 @@ static char *dtwresult_to_string(const dtw_result *res)
 	return buf;
 }
 
+double ri_tm_seg = 0.0, ri_tm_crane = 0.0, ri_tm_map = 0.0, ri_tm_fileread = 0.0;
+uint64_t ri_tm_n_reads = 0, ri_tm_n_chunks = 0;
+
 #ifdef PROFILERH
 double ri_filereadtime = 0.0;
 double ri_signaltime = 0.0;
@@ -275,6 +278,10 @@ void ri_map_frag(const ri_idx_t *ri,
 {	
 	uint32_t n_events = 0;
 
+	/* Segmentation timer: raw chunk signal in -> normalized events out (same end point for the
+	 * built-in segmenter and --seg-plugin) */
+	double seg_t = ri_realtime();
+
 	#ifdef PROFILERH
 	double signal_t = ri_realtime();
 	#endif
@@ -360,16 +367,20 @@ void ri_map_frag(const ri_idx_t *ri,
 		}
 	}
 
+	reg->t_seg += ri_realtime() - seg_t;
+
 	/* --crane: correct the segmented, normalized events of this chunk in place (never lengthens them).
 	 * Runs before the min_events check, DTW event storage, and sketching, so all of them use the
 	 * corrected events. --events-file input is rejected with --crane in main(). */
 	if (opt->crane && events && n_events > 0) {
+		double crane_t = ri_realtime();
 		int64_t n = ri_crane_correct((const ri_crane_t*)opt->crane, events, n_events);
 		if (n < 0) {
 			fprintf(stderr, "[ERROR] CRANE correction failed on read %s\n", qname);
 			exit(EXIT_FAILURE);
 		}
 		n_events = (uint32_t)n;
+		reg->t_crane += ri_realtime() - crane_t;
 	}
 
 	#ifdef PROFILERH
@@ -677,6 +688,8 @@ void ri_map_finalize(const ri_idx_t *ri, const ri_mapopt_t *opt,
                      uint32_t qlen, uint32_t c_count, uint32_t l_chunk,
                      double mapping_time)
 {
+	reg->t_map = mapping_time;
+	reg->n_chunks = c_count + 1;
 	float read_position_scale = (reg->offset == 0)?0.0f:(opt->sample_per_base == 0)?0.0f:((float)(c_count+1)*l_chunk/reg->offset)/opt->sample_per_base;
 	mm_reg1_t* chains = reg->creg;
 
@@ -737,6 +750,7 @@ void ri_map_finalize(const ri_idx_t *ri, const ri_mapopt_t *opt,
 			sprintf(buffer, "\ts1:i:0"); strcat(tags, buffer);
 			sprintf(buffer, "\tsm:f:0"); strcat(tags, buffer);
 		}
+		sprintf(buffer, "\tst:f:%.6f\tct:f:%.6f", reg->t_seg * 1000, reg->t_crane * 1000); strcat(tags, buffer);
 
 		reg->read_id = read_id;
 		reg->read_name = read_name;
@@ -764,6 +778,7 @@ void ri_map_finalize(const ri_idx_t *ri, const ri_mapopt_t *opt,
 			sprintf(buffer, "\tnc:i:%d", reg->n_cregs); strcat(tags, buffer);
 			sprintf(buffer, "\ts1:i:%d", chains[c_id].score); strcat(tags, buffer);
 			sprintf(buffer, "\tsm:f:%.2f", mean_chain_score); strcat(tags, buffer);
+			sprintf(buffer, "\tst:f:%.6f\tct:f:%.6f", reg->t_seg * 1000, reg->t_crane * 1000); strcat(tags, buffer);
 
 			/* Append DTW alignment tags when CIGAR output is enabled */
 			if (cigar_results && cigar_results[m].alignment) {
@@ -833,6 +848,8 @@ static void map_worker_for(void *_data,
 	ri_reg1_t* reg0 = s->reg[i];
 	reg0->prev_anchors = NULL, reg0->creg = NULL, reg0->events = NULL;
 	reg0->offset = 0, reg0->n_prev_anchors = 0, reg0->n_cregs = 0;
+	reg0->t_seg = reg0->t_crane = reg0->t_map = 0.0;
+	reg0->n_chunks = 0;
 
 	ri_sig_t* sig = s->sig[i];
 
@@ -976,10 +993,12 @@ static void *map_worker_pipeline(void *shared,
 		#ifdef PROFILERH
 		double file_t = ri_realtime();
 		#endif
+		double read_t = ri_realtime();
         step_mt *s;
         s = (step_mt*)calloc(1, sizeof(step_mt));
 
 		s->sig = ri_sig_read_frag(p, p->mini_batch_size, &s->n_sig);
+		ri_tm_fileread += ri_realtime() - read_t;  /* step 0 runs on one thread at a time */
 
 		#ifdef PROFILERH
 		ri_filereadtime += ri_realtime() - file_t;
@@ -1072,6 +1091,9 @@ static void *map_worker_pipeline(void *shared,
 				// fprintf(stderr, "%s %d %d\n", reg0->read_name, reg0->n_maps, reg0->maps[0].mapped);
 				
 				if(reg0->read_name){
+					/* step 2 runs on one thread at a time, so no locking is needed */
+					ri_tm_seg += reg0->t_seg; ri_tm_crane += reg0->t_crane; ri_tm_map += reg0->t_map;
+					++ri_tm_n_reads; ri_tm_n_chunks += reg0->n_chunks;
 					if(reg0->n_maps > 0 && (!p->su_stop || k < p->su_stop)){
 						for(uint32_t m = 0; m < reg0->n_maps; ++m){
 							if(reg0->maps[m].ref_id < ri->n_seq)
